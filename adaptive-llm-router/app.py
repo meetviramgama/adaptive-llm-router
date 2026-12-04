@@ -97,7 +97,7 @@ if "total_compute_base" not in st.session_state:
 # ============================================================================
 
 @st.cache_resource
-def load_pipeline():
+def load_pipeline(_version: str = "v2"):
 
     return Pipeline(
 
