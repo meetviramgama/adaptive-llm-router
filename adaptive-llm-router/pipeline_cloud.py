@@ -29,6 +29,7 @@ Flow:
 """
 
 
+import hashlib
 import os
 import re
 import time
@@ -175,8 +176,10 @@ class SimpleCache:
         self.threshold = threshold
 
         self.entries = []
+        self._exact = {}
 
         self._ready = False
+        self._backend = "none"
 
         self._model = None
         self._faiss = None
@@ -197,16 +200,8 @@ class SimpleCache:
             import numpy as np
             import faiss
 
-            from sentence_transformers import SentenceTransformer
-
             self._np = np
             self._faiss = faiss
-
-            print("Loading semantic embedding model...")
-
-            self._model = SentenceTransformer(
-                "sentence-transformers/all-MiniLM-L6-v2"
-            )
 
             dimension = 384
 
@@ -214,40 +209,119 @@ class SimpleCache:
                 dimension
             )
 
-            self._ready = True
+            try:
 
-            print("Semantic cache ready.")
+                from sentence_transformers import SentenceTransformer
+
+                print("Loading semantic embedding model...")
+
+                self._model = SentenceTransformer(
+                    "sentence-transformers/all-MiniLM-L6-v2"
+                )
+
+                self._backend = "sentence-transformer"
+
+                print("Semantic cache ready (sentence-transformers).")
+
+            except Exception as st_err:
+
+                print(
+                    f"sentence-transformers unavailable ({st_err}); "
+                    "using lightweight FAISS n-gram cache."
+                )
+
+                self._backend = "ngram"
+                self.threshold = min(self.threshold, 0.72)
+
+            self._ready = True
 
         except Exception as e:
 
             print(
-                f"Semantic cache unavailable: {e}"
+                f"Vector cache unavailable ({e}); "
+                "using exact-match cache."
             )
 
-            self._ready = False
+            self._backend = "exact"
+            self._ready = True
 
 
     # ------------------------------------------------------------------------
-    # EMBEDDING
+    # NORMALIZE / EMBEDDING
     # ------------------------------------------------------------------------
+
+    def _normalize(self, text: str) -> str:
+
+        return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", text.lower())).strip()
+
+
+    def _ngram_embed(self, text: str):
+
+        np = self._np
+
+        vec = np.zeros((1, 384), dtype=np.float32)
+
+        norm_text = self._normalize(text)
+
+        if not norm_text:
+
+            return vec
+
+        words = norm_text.split()
+
+        tokens = list(words)
+        tokens.extend(
+            f"{words[i]}_{words[i + 1]}"
+            for i in range(len(words) - 1)
+        )
+
+        padded = f" {norm_text} "
+        tokens.extend(
+            padded[i : i + 3]
+            for i in range(max(0, len(padded) - 2))
+        )
+
+        for tok in tokens:
+
+            digest = hashlib.blake2b(
+                tok.encode("utf-8"),
+                digest_size=8,
+            ).digest()
+
+            idx = int.from_bytes(digest[:4], "little") % 384
+            sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+            vec[0, idx] += sign
+
+        norm = float(np.linalg.norm(vec))
+
+        if norm > 0.0:
+
+            vec /= norm
+
+        return vec
+
 
     def _embed(self, text: str):
 
-        if not self._ready:
+        if not self._ready or self._backend == "exact":
 
             return None
 
         try:
 
-            vector = self._model.encode(
-                [text],
-                normalize_embeddings=True,
-                convert_to_numpy=True,
-            )
+            if self._backend == "sentence-transformer":
 
-            return vector.astype(
-                self._np.float32
-            )
+                vector = self._model.encode(
+                    [text],
+                    normalize_embeddings=True,
+                    convert_to_numpy=True,
+                )
+
+                return vector.astype(
+                    self._np.float32
+                )
+
+            return self._ngram_embed(text)
 
         except Exception as e:
 
@@ -268,7 +342,13 @@ class SimpleCache:
 
             return None
 
-        if self._index.ntotal == 0:
+        key = self._normalize(query)
+
+        if key in self._exact:
+
+            return self._exact[key]
+
+        if self._index is None or self._index.ntotal == 0:
 
             return None
 
@@ -314,6 +394,18 @@ class SimpleCache:
 
             return
 
+        key = self._normalize(query)
+
+        if key:
+
+            self._exact[key] = answer
+
+        if self._index is None:
+
+            self.entries.append((query, answer))
+
+            return
+
         vector = self._embed(query)
 
         if vector is None:
@@ -336,17 +428,14 @@ class SimpleCache:
 
     def clear(self):
 
-        if not self._ready:
-
-            self.entries = []
-
-            return
-
-        self._index = self._faiss.IndexFlatIP(
-            384
-        )
-
+        self._exact = {}
         self.entries = []
+
+        if self._index is not None and self._faiss is not None:
+
+            self._index = self._faiss.IndexFlatIP(
+                384
+            )
 
 
     # ------------------------------------------------------------------------
@@ -361,6 +450,7 @@ class SimpleCache:
             ),
             "threshold": self.threshold,
             "ready": self._ready,
+            "backend": self._backend,
         }
 
 
