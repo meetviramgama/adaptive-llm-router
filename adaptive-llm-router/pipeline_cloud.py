@@ -30,6 +30,7 @@ Flow:
 
 
 import os
+import re
 import time
 from dataclasses import dataclass
 
@@ -498,9 +499,11 @@ class Pipeline:
 
             system=CLASSIFIER_SYSTEM,
 
-            max_tokens=5,
+            max_tokens=256,
 
             temperature=0.0,
+
+            reasoning_effort="low",
         )
 
         classifier_time = (
@@ -516,23 +519,53 @@ class Pipeline:
         )
 
 
-        if raw.startswith("COMPLEX"):
-
-            label = "COMPLEX"
-
-        elif raw.startswith("SIMPLE"):
+        if raw.startswith("SIMPLE"):
 
             label = "SIMPLE"
 
+        elif raw.startswith("COMPLEX"):
+
+            label = "COMPLEX"
+
         else:
 
-            # Safe fallback
-            label = "COMPLEX"
+            match = re.search(
+                r"\b(SIMPLE|COMPLEX)\b",
+                raw,
+            )
+
+            if match:
+
+                label = match.group(1)
+
+            else:
+
+                print(
+                    f"[classifier] unparseable output: {raw!r}"
+                )
+
+                label = self._heuristic(query)
 
 
         return (
             label,
             classifier_time,
+        )
+
+
+    # ========================================================================
+    # HEURISTIC FALLBACK
+    # ========================================================================
+
+    def _heuristic(
+        self,
+        query: str,
+    ):
+
+        return (
+            "SIMPLE"
+            if len(query.split()) <= 10
+            else "COMPLEX"
         )
 
 
@@ -553,9 +586,11 @@ class Pipeline:
 
             system=COMPRESSION_SYSTEM,
 
-            max_tokens=200,
+            max_tokens=512,
 
             temperature=0.2,
+
+            reasoning_effort="low",
         )
 
         return (
@@ -668,9 +703,11 @@ For simple questions, keep the answer
 concise and avoid unnecessary explanation.
 """,
 
-                max_tokens=500,
+                max_tokens=1024,
 
                 temperature=0.7,
+
+                reasoning_effort="low",
             )
 
 
@@ -686,11 +723,13 @@ concise and avoid unnecessary explanation.
                     self._compress(query)
                 )
 
-                prompt_for_high = (
-                    compressed_query
-                )
+                if compressed_query.strip():
 
-                high_system = """
+                    prompt_for_high = (
+                        compressed_query
+                    )
+
+                    high_system = """
 You are a highly capable reasoning assistant.
 
 The user query has been compressed into a
@@ -701,6 +740,17 @@ original intent and provide a thorough,
 accurate and useful answer.
 
 Do not mention the compression process.
+"""
+
+                else:
+
+                    prompt_for_high = query
+
+                    high_system = """
+You are a highly capable assistant.
+
+Answer the user's question thoroughly,
+accurately and clearly.
 """
 
             else:
@@ -726,6 +776,8 @@ accurately and clearly.
                 max_tokens=2000,
 
                 temperature=0.7,
+
+                reasoning_effort="low",
             )
 
 

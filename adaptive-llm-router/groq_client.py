@@ -74,6 +74,7 @@ def generate(
     max_tokens: int = 500,
     temperature: float = 0.7,
     think: bool = True,
+    reasoning_effort: Optional[str] = None,
 ) -> GroqResponse:
 
     client = get_client()
@@ -97,11 +98,20 @@ def generate(
 
     start = time.perf_counter()
 
+    kwargs = {}
+
+    if reasoning_effort:
+
+        kwargs["reasoning_effort"] = reasoning_effort
+
+        kwargs["include_reasoning"] = False
+
     response = client.chat.completions.create(
         model=model,
         messages=messages,
         max_tokens=max_tokens,
         temperature=temperature,
+        **kwargs,
     )
 
     wall_clock = time.perf_counter() - start
