@@ -36,6 +36,7 @@ class GroqResponse:
     prompt_eval_count: int
     eval_count: int
     tokens_per_second: float
+    finish_reason: str = ""
 
 
 # ============================================================================
@@ -117,9 +118,11 @@ def generate(
     wall_clock = time.perf_counter() - start
 
     text = ""
+    finish_reason = ""
 
     if response.choices:
         text = response.choices[0].message.content or ""
+        finish_reason = response.choices[0].finish_reason or ""
 
     input_tokens = 0
     output_tokens = 0
@@ -149,6 +152,7 @@ def generate(
         prompt_eval_count=input_tokens,
         eval_count=output_tokens,
         tokens_per_second=tokens_per_second,
+        finish_reason=finish_reason,
     )
 
 

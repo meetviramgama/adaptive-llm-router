@@ -593,8 +593,29 @@ class Pipeline:
             reasoning_effort="low",
         )
 
+        compressed = response.text.strip()
+
+        is_complete = (
+            response.finish_reason != "length"
+            and len(compressed) >= 30
+            and "INTENT:" in compressed
+            and "OUTPUT:" in compressed
+        )
+
+        if not is_complete:
+
+            print(
+                f"[compress] incomplete brief "
+                f"(finish_reason={response.finish_reason!r}): {compressed!r}"
+            )
+
+            return (
+                "",
+                response.wall_clock_s,
+            )
+
         return (
-            response.text,
+            compressed,
             response.wall_clock_s,
         )
 
